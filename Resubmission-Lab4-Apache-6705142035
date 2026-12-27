@@ -1,0 +1,90 @@
+LAB4 - APACHE IN-CLASS EXERCISE
+Name: Arnt Htoo Lwin
+Student ID: 6705142035
+Date: 27 Dec 2026
+====================================
+--- TASK 1: STATUS CODE COUNT ---
+     19 200
+      4 404
+      3 403
+
+Summary:
+- 200 OK count: 19
+- 404 Not Found count: 4
+- 403 Forbidden count: 3
+- Why site1/site2 requests are absent: Requests to site1.lab.local and site2.lab.local are logged to their own separate CustomLog files (/var/log/apache2/site1-access.log and /var/log/apache2/site2-access.log), not the main /var/log/apache2/access.log.
+
+--- TASK 1c: BROWSER VS CURL ---
+::1 - - [27/Dec/2026:16:12:53 +0000] "GET / HTTP/1.1" 200 891 "-" "curl/8.5.0"
+::1 - - [27/Dec/2026:16:12:53 +0000] "GET /about.html HTTP/1.1" 200 554 "-" "curl/8.5.0"
+::1 - - [27/Dec/2026:16:12:53 +0000] "GET /missing-page.html HTTP/1.1" 404 341 "-" "curl/8.5.0"
+
+Comparison:
+The curl requests show a short User-Agent ("curl/8.5.0"), while a real web browser sends a much longer User-Agent string (e.g., Mozilla/5.0...) identifying the browser, rendering engine, and OS. A server administrator cares about the User-Agent field to identify automated scripts/bots, troubleshoot browser-specific issues, and monitor suspicious traffic or scanners.
+
+--- TASK 2: HTTP METHODS ---
+Predictions:
+- GET: 200
+- POST: 200 (or 405)
+- PUT: 405
+- DELETE: 405
+
+Observed status lines:
+HTTP/1.1 200 OK
+HTTP/1.1 200 OK
+HTTP/1.1 405 Method Not Allowed
+HTTP/1.1 405 Method Not Allowed
+
+Allow header from DELETE response:
+Allow: GET,POST,OPTIONS,HEAD
+
+Analysis:
+- POST returned 200 OK on the static homepage, but no server-side script read or processed the body data (name=student&id=123).
+- 404 vs 405: 404 Not Found means the requested file/resource does not exist on the server. 405 Method Not Allowed means the resource exists, but the HTTP method used (PUT or DELETE) is not permitted on it.
+
+--- TASK 3: CGI GET VS POST ---
+Method received: GET
+Query string: course=192-442&week=4
+Method received: POST
+Query string:
+POST body: name=student&id=123
+
+Access log evidence:
+::1 - - [27/Dec/2026:16:21:34 +0000] "GET /cgi-bin/echo.sh?course=192-442&week=4 HTTP/1.1" 200 175 "-" "curl/8.5.0"
+::1 - - [27/Dec/2026:16:21:35 +0000] "POST /cgi-bin/echo.sh HTTP/1.1" 200 186 "-" "curl/8.5.0"
+::1 - - [27/Dec/2026:16:21:51 +0000] "GET /cgi-bin/echo.sh?course=192-442&week=4 HTTP/1.1" 200 175 "-" "curl/8.5.0"
+::1 - - [27/Dec/2026:16:21:51 +0000] "POST /cgi-bin/echo.sh HTTP/1.1" 200 186 "-" "curl/8.5.0"
+
+Analysis:
+- GET carries data inside the URL query string (?course=192-442&week=4), so it is recorded in plain text in the Apache access log. POST carries data inside the request body, so only the path (/cgi-bin/echo.sh) is logged.
+- A password sent by GET would be exposed in multiple places, including the browser URL bar, browser history, bookmarks, and server access logs (in plain text).
+
+--- TASK 4: SCENARIO ANSWERS ---
+
+Scenario A:
+- Observed code: 403 http://localhost/about.html
+- Log evidence: [Sun Dec 27 16:22:42.775513 2026] [core:error] [pid 37703:tid 132411291596480] (13)Permission denied: [client ::1:48028] AH00132: file permissions deny server access: /var/www/html/about.html
+- Diagnosis: The file /var/www/html/about.html exists, so 403 Forbidden is correct (not 404) because chmod 000 removed read permissions required by Apache (www-data).
+
+Scenario B:
+- Observed code: 403 http://localhost/
+- Log evidence: [Sun Dec 27 16:23:35.894584 2026] [autoindex:error] [pid 37702:tid 132411291596480] [client ::1:58838] AH01276: Cannot serve directory /var/www/site1/public_html/: No matching DirectoryIndex (index.html,index.cgi,index.pl,index.php,index.xhtml,index.htm) found, and server-generated directory index forbidden by Options directive
+- Diagnosis: With index.html removed, the "Options -Indexes" directive from Step 4 forbids directory listing and causes a 403 Forbidden error; reversing it (Options +Indexes) would return 200 OK with a browsable directory listing.
+
+Scenario C:
+- Observed result: Status 200, returning <title>192-442 Lab Server</title>
+- Diagnosis: With site1.conf disabled via a2dissite, Apache could no longer match Host: site1.lab.local and silently fell back to serving the default virtual host (000-default.conf), causing a 200 OK response with the wrong content.
+
+Scenario D:
+- Observed result: 000 http://localhost/ (curl exit status: 7)
+- Diagnosis: With Apache stopped, no server is listening on port 80 to return an HTTP status code, so curl fails to connect (exit status 7). Unlike a 500 Internal Server Error (where Apache is running but failed to process a request), "no status code" means the service is completely down.
+
+Scenario E:
+- Observed configtest error: AH00526: Syntax error on line 237 of /etc/apache2/apache2.conf: Invalid command 'ServerNaem', perhaps misspelled or defined by a module not included in the server configuration
+- Observed reload/code result: Job for apache2.service failed. / 200 http://localhost/
+- Diagnosis: A typo ("ServerNaem") caused apache2ctl configtest and systemctl reload to fail, so Apache safely kept the previous working configuration running (returning 200). Running systemctl restart instead of reload would have stopped Apache and taken the server completely down.
+
+--- FINAL SANITY CHECK ---
+200 http://localhost/
+200 http://localhost/
+200 http://localhost/
